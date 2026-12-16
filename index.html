@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Bomba Słowna — multiplayer</title>
+<script src="lan.js" onerror="window.BP_LAN=false"></script>
 <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
 <style>
@@ -280,7 +281,35 @@ const PEER_OPTS = {config:{iceServers:[
 const myCid = "p" + Math.random().toString(36).slice(2,12);
 let mqttClients = [], netKind = "";
 
+// tryb LAN: strona otwarta z lokalnego serwera (server.js) -> tylko jego WebSocket
+const LAN = !!window.BP_LAN;
+if (LAN) MQTT_BROKERS.splice(0, MQTT_BROKERS.length, "lan");
+function lanClient(){
+  const h = {connect:[], message:[], error:[]};
+  let ws, closed = false;
+  const c = {
+    on(e,f){ (h[e]||(h[e]=[])).push(f); },
+    subscribe(t,o,cb){ if (ws.readyState===1) ws.send(JSON.stringify({sub:t})); cb && cb(); },
+    publish(t,d){ if (ws.readyState===1) ws.send(JSON.stringify({pub:t, d})); },
+    end(){ closed = true; try{ ws.close(); }catch(e){} },
+  };
+  const open = () => {
+    ws = new WebSocket((location.protocol==="https:"?"wss://":"ws://") + location.host + "/ws");
+    ws.onopen = () => h.connect.forEach(f=>f(c));
+    ws.onmessage = e => { try{ const x = JSON.parse(e.data); h.message.forEach(f=>f(x.t, {toString:()=>x.d})); }catch(err){} };
+    ws.onclose = () => { if (!closed) setTimeout(open, 1500); };
+  };
+  open();
+  return c;
+}
 function mqttConnect(url, onConnect, onMsg){
+  if (url === "lan"){
+    const c = lanClient();
+    c.on("connect", () => onConnect(c));
+    c.on("message", (topic, payload) => { try{ onMsg(c, topic, JSON.parse(payload.toString())); }catch(e){} });
+    mqttClients.push(c);
+    return c;
+  }
   if (!window.mqtt) return null;
   let c;
   try { c = mqtt.connect(url, {clientId:"bs_"+Math.random().toString(16).slice(2,12), connectTimeout:8000, reconnectPeriod:3000, keepalive:30, clean:true}); }
@@ -336,7 +365,7 @@ function createRoom(nick, tries=0){
   };
 
   // droga 1: PeerJS
-  try {
+  if (!LAN) try {
     peer = new Peer(PEER_PREFIX + roomCode, PEER_OPTS);
     peer.on("open", enter);
     peer.on("connection", conn => {
@@ -405,7 +434,7 @@ function joinRoom(nick, code){
   };
 
   // droga 1: PeerJS
-  try {
+  if (!LAN) try {
     peer = new Peer(PEER_OPTS);
     peer.on("open", () => {
       const conn = peer.connect(PEER_PREFIX + code, {reliable:true});
@@ -748,7 +777,7 @@ function seatAngle(i, n, meIdx){
 }
 function renderGame(){
   if (!view) return;
-  $("gRoom").textContent = view.room; $("gNet").textContent = isHost ? "jesteś hostem" : (netKind==="mqtt" ? "połączenie przez serwer" : "połączenie bezpośrednie"); $("gLang").textContent = LANGS[view.settings.lang].name; $("gUsed").textContent = view.used;
+  $("gRoom").textContent = view.room; $("gNet").textContent = isHost ? "jesteś hostem" : (LAN ? "sieć lokalna" : netKind==="mqtt" ? "połączenie przez serwer" : "połączenie bezpośrednie"); $("gLang").textContent = LANGS[view.settings.lang].name; $("gUsed").textContent = view.used;
   $("prompt").textContent = view.phase==="playing" ? view.prompt : "";
   const arena = $("arena"), ps = view.players, n = ps.length, meIdx = ps.findIndex(p=>p.id===myId);
   const W = arena.clientWidth, Hh = arena.clientHeight, rx = Math.min(W*.36, 380), ry = Math.min(Hh*.36, 230);

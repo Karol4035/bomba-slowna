@@ -14,3 +14,8 @@ Możesz też po prostu wysłać koledze cały folder i każdy otwiera `index.htm
 
 Języki: polski, angielski, niemiecki, hiszpański, francuski.
 Słowniki (`words/*.js`) zbudowane skryptem `tools/build_words.py` z list FrequencyWords (hermitdave).
+
+## Gra w sieci lokalnej (serwer na twoim komputerze)
+1. Kliknij dwukrotnie `start-serwer.bat` (albo `node server.js`). Wymaga Node.js.
+2. Okno pokaże adres, np. `http://10.7.110.20:3000`. Ty i koledzy w tej samej sieci wchodzicie na ten adres.
+3. Nie zamykaj okna serwera podczas gry.

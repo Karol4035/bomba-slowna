@@ -1,0 +1,24 @@
+{
+  "name": "gierka",
+  "version": "1.0.0",
+  "description": "Wpisz słowo zawierające sylabę z bomby, zanim wybuchnie. Kto straci wszystkie życia, odpada. Słowo z każdą literą alfabetu (pasek na dole) = +1 życie (max 3).",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Karol4035/bomba-slowna.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/Karol4035/bomba-slowna/issues"
+  },
+  "homepage": "https://github.com/Karol4035/bomba-slowna#readme",
+  "dependencies": {
+    "ws": "^8.23.2"
+  }
+}
