@@ -1,0 +1,717 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bomba Słowna — multiplayer</title>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<style>
+  :root{
+    --bg:#14121c; --panel:#1f1c2b; --panel2:#2a2639; --line:#3a3550;
+    --text:#f1edf7; --muted:#9c95b0; --accent:#ffb347; --accent2:#ff6b4a;
+    --good:#5fd68a; --bad:#ff5a6e; --you:#7cc4ff;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:radial-gradient(ellipse at 50% 30%,#241f33 0%,var(--bg) 70%);color:var(--text);
+    font-family:"Segoe UI",system-ui,-apple-system,Roboto,sans-serif}
+  button{font:inherit;cursor:pointer;border:0;border-radius:10px;padding:10px 18px;background:var(--accent);color:#231a0b;font-weight:700}
+  button:hover{filter:brightness(1.08)} button:disabled{opacity:.45;cursor:not-allowed;filter:none}
+  button.ghost{background:var(--panel2);color:var(--text);font-weight:600}
+  input,select{font:inherit;background:#151320;color:var(--text);border:1px solid var(--line);border-radius:10px;padding:10px 12px;outline:none}
+  input:focus,select:focus{border-color:var(--accent)}
+  label{font-size:13px;color:var(--muted);display:block;margin-bottom:5px}
+  .hidden{display:none!important}
+  .screen{min-height:100%;display:flex;align-items:center;justify-content:center;padding:20px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:26px;width:min(460px,100%);box-shadow:0 20px 60px #0007}
+  h1{margin:0 0 4px;font-size:30px;letter-spacing:-.5px} h1 span{color:var(--accent)}
+  .sub{color:var(--muted);margin:0 0 22px;font-size:14px}
+  .row{display:flex;gap:10px;align-items:flex-end} .row>*{flex:1}
+  .field{margin-bottom:14px} .field input,.field select{width:100%}
+  .or{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:12px;margin:18px 0}
+  .or:before,.or:after{content:"";flex:1;height:1px;background:var(--line)}
+  .err{color:var(--bad);font-size:14px;min-height:18px;margin-top:10px}
+
+  /* lobby */
+  .lobby{width:min(760px,100%);display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  @media(max-width:720px){.lobby{grid-template-columns:1fr}}
+  .code{font-family:Consolas,monospace;font-size:34px;letter-spacing:6px;color:var(--accent);font-weight:700}
+  .linkbox{display:flex;gap:8px;margin-top:10px} .linkbox input{flex:1;font-size:12px}
+  .plist{list-style:none;padding:0;margin:0}
+  .plist li{display:flex;align-items:center;gap:10px;padding:10px 12px;background:var(--panel2);border-radius:10px;margin-bottom:8px}
+  .badge{font-size:11px;padding:2px 7px;border-radius:20px;background:#ffb34733;color:var(--accent);font-weight:700}
+  .badge.you{background:#7cc4ff33;color:var(--you)}
+  .empty{color:var(--muted);border:1px dashed var(--line)!important;background:none!important}
+  .settings .field{margin-bottom:10px}
+  .ro{color:var(--muted);font-size:13px;line-height:1.7}
+  .ro b{color:var(--text)}
+  .status{color:var(--muted);font-size:13px;margin-top:10px}
+
+  /* game */
+  #game{min-height:100%;display:flex;flex-direction:column}
+  .topbar{display:flex;justify-content:space-between;align-items:center;padding:12px 18px;color:var(--muted);font-size:13px}
+  .topbar b{color:var(--text)}
+  .arena{flex:1;position:relative;min-height:440px}
+  .bombwrap{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:200px;height:200px}
+  .arrow{position:absolute;left:50%;top:50%;width:150px;height:6px;margin-top:-3px;transform-origin:0 50%;transition:transform .35s cubic-bezier(.3,1.4,.5,1)}
+  .arrow:after{content:"";position:absolute;right:0;top:50%;transform:translateY(-50%);border-left:18px solid var(--accent);border-top:11px solid transparent;border-bottom:11px solid transparent}
+  .arrow:before{content:"";position:absolute;left:0;right:14px;top:0;bottom:0;background:linear-gradient(90deg,transparent,var(--accent));border-radius:3px}
+  .bomb{position:absolute;inset:20px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#4a4560,#16141f 65%);box-shadow:inset -10px -14px 30px #000a,0 10px 40px #000a;
+    display:flex;align-items:center;justify-content:center;z-index:2}
+  .bomb:before{content:"";position:absolute;width:26px;height:18px;background:#3a3650;top:-10px;left:50%;margin-left:-13px;border-radius:4px}
+  .fuse{position:absolute;top:-34px;left:50%;width:4px;height:26px;background:#b08a5a;border-radius:2px;margin-left:2px;transform:rotate(18deg);transform-origin:bottom}
+  .spark{position:absolute;top:-8px;left:-6px;width:16px;height:16px;border-radius:50%;background:radial-gradient(#fff,#ffd36b 40%,#ff6b4a00 70%);animation:spark .15s infinite alternate}
+  @keyframes spark{to{transform:scale(1.5);opacity:.7}}
+  .prompt{font-family:Consolas,"Courier New",monospace;font-size:44px;font-weight:800;letter-spacing:2px;text-transform:uppercase;color:#fff;text-shadow:0 2px 10px #000}
+  .bomb.tick{animation:shake .25s}
+  @keyframes shake{25%{transform:translate(-4px,2px)}50%{transform:translate(4px,-2px)}75%{transform:translate(-2px,0)}}
+  .boom{position:absolute;inset:-60px;border-radius:50%;background:radial-gradient(#fff 0%,#ffd36b 25%,#ff6b4a 50%,#ff6b4a00 70%);opacity:0;z-index:3;pointer-events:none}
+  .boom.go{animation:boom .7s ease-out}
+  @keyframes boom{0%{opacity:1;transform:scale(.3)}100%{opacity:0;transform:scale(1.4)}}
+  .timer{position:absolute;bottom:-34px;left:0;right:0;text-align:center;font-family:Consolas,monospace;color:var(--muted)}
+
+  .player{position:absolute;width:210px;transform:translate(-50%,-50%);text-align:center;transition:opacity .3s}
+  .player .name{font-weight:700;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .player.me .name{color:var(--you)}
+  .player .lives{font-size:18px;letter-spacing:2px;min-height:24px;color:var(--bad)}
+  .player .typed{margin-top:6px;min-height:34px;font-family:Consolas,monospace;font-size:22px;font-weight:700;text-transform:uppercase;letter-spacing:1px;word-break:break-all;color:#ddd}
+  .player .typed .hl{color:var(--accent)}
+  .player .last{font-size:12px;color:var(--muted);min-height:16px}
+  .player.active .avatar{box-shadow:0 0 0 4px var(--accent),0 0 30px #ffb34788}
+  .player.dead{opacity:.35}
+  .player.dead .avatar{filter:grayscale(1)}
+  .avatar{width:58px;height:58px;border-radius:50%;margin:0 auto 6px;display:flex;align-items:center;justify-content:center;font-size:26px;font-weight:800;color:#1a1626;transition:box-shadow .2s}
+  .player.flash-good .typed{color:var(--good)}
+  .player.flash-bad .typed{color:var(--bad);animation:shake .3s}
+
+  .bottom{padding:14px 18px 22px;display:flex;flex-direction:column;align-items:center;gap:12px}
+  .letters{display:flex;flex-wrap:wrap;gap:4px;justify-content:center;max-width:780px}
+  .letters span{width:24px;height:26px;display:flex;align-items:center;justify-content:center;border-radius:6px;background:var(--panel2);color:var(--muted);font-size:13px;font-weight:700;text-transform:uppercase}
+  .letters span.on{background:var(--accent);color:#231a0b}
+  .inputrow{display:flex;gap:8px;width:min(520px,100%)}
+  #wordInput{flex:1;font-size:22px;text-transform:uppercase;font-family:Consolas,monospace;letter-spacing:1px;text-align:center;padding:12px}
+  #wordInput.myturn{border-color:var(--accent);box-shadow:0 0 0 3px #ffb34733}
+  .hint{color:var(--muted);font-size:13px;min-height:18px;text-align:center}
+  .hint.good{color:var(--good)} .hint.bad{color:var(--bad)}
+
+  .overlay{position:fixed;inset:0;background:#0009;display:flex;align-items:center;justify-content:center;z-index:20}
+  .overlay .card{text-align:center}
+  .big{font-size:42px;margin:6px 0}
+</style>
+</head>
+<body>
+
+<!-- EKRAN STARTOWY -->
+<div id="home" class="screen">
+  <div class="card">
+    <h1>💣 Bomba <span>Słowna</span></h1>
+    <p class="sub">Wpisz słowo zawierające podane litery, zanim bomba wybuchnie. Od 2 do 4 graczy, bez serwera.</p>
+    <div class="field"><label>Twój nick</label><input id="nick" maxlength="16" placeholder="np. Karol"></div>
+    <button id="btnCreate" style="width:100%">Stwórz pokój</button>
+    <div class="or">albo dołącz do kolegi</div>
+    <div class="row">
+      <div><label>Kod pokoju</label><input id="joinCode" maxlength="5" placeholder="ABCDE" style="text-transform:uppercase;width:100%"></div>
+      <button id="btnJoin" class="ghost" style="flex:0 0 auto">Dołącz</button>
+    </div>
+    <div class="err" id="homeErr"></div>
+  </div>
+</div>
+
+<!-- LOBBY -->
+<div id="lobby" class="screen hidden">
+  <div class="lobby">
+    <div class="card" style="width:auto">
+      <label>Kod pokoju</label>
+      <div class="code" id="roomCode">-----</div>
+      <div class="linkbox"><input id="roomLink" readonly><button class="ghost" id="btnCopy">Kopiuj link</button></div>
+      <div style="margin-top:20px"><label>Gracze (<span id="pcount">0</span>/4)</label><ul class="plist" id="plist"></ul></div>
+      <button class="ghost" id="btnLeave" style="margin-top:8px">Wyjdź</button>
+    </div>
+    <div class="card settings" style="width:auto">
+      <label style="font-size:15px;color:var(--text);font-weight:700;margin-bottom:14px">Ustawienia</label>
+      <div id="settingsHost">
+        <div class="field"><label>Język słów</label>
+          <select id="sLang">
+            <option value="pl">🇵🇱 Polski</option>
+            <option value="en">🇬🇧 English</option>
+            <option value="de">🇩🇪 Deutsch</option>
+            <option value="es">🇪🇸 Español</option>
+            <option value="fr">🇫🇷 Français</option>
+          </select></div>
+        <div class="row field">
+          <div><label>Trudność sylab</label>
+            <select id="sDiff"><option value="easy">Łatwa</option><option value="medium" selected>Średnia</option><option value="hard">Trudna</option></select></div>
+          <div><label>Życia na start</label>
+            <select id="sLives"><option>1</option><option selected>2</option><option>3</option></select></div>
+        </div>
+        <div class="row field">
+          <div><label>Lont min (s)</label><input id="sMin" type="number" min="3" max="60" value="10"></div>
+          <div><label>Lont max (s)</label><input id="sMax" type="number" min="3" max="90" value="25"></div>
+        </div>
+        <div class="field"><label><input type="checkbox" id="sTimer" style="width:auto;margin-right:6px">Pokazuj pozostały czas bomby</label></div>
+      </div>
+      <div id="settingsRO" class="ro hidden"></div>
+      <button id="btnStart" style="width:100%;margin-top:6px">Start gry</button>
+      <div class="status" id="lobbyStatus"></div>
+    </div>
+  </div>
+</div>
+
+<!-- GRA -->
+<div id="game" class="hidden">
+  <div class="topbar">
+    <div>Pokój <b id="gRoom"></b> · Język <b id="gLang"></b></div>
+    <div>Użyte słowa: <b id="gUsed">0</b></div>
+  </div>
+  <div class="arena" id="arena">
+    <div class="bombwrap">
+      <div class="arrow" id="arrow"></div>
+      <div class="bomb" id="bomb"><div class="fuse"><div class="spark"></div></div><div class="prompt" id="prompt"></div></div>
+      <div class="boom" id="boom"></div>
+      <div class="timer" id="timer"></div>
+    </div>
+  </div>
+  <div class="bottom">
+    <div class="letters" id="letters"></div>
+    <div class="inputrow"><input id="wordInput" autocomplete="off" spellcheck="false" maxlength="40" placeholder="Czekaj na swoją turę…"></div>
+    <div class="hint" id="hint"></div>
+  </div>
+</div>
+
+<div id="overlay" class="overlay hidden"><div class="card"><div id="ovBody"></div><div id="ovBtns" style="margin-top:18px;display:flex;gap:10px;justify-content:center"></div></div></div>
+
+<script>
+"use strict";
+// ================== STAŁE ==================
+const PEER_PREFIX = "bomba-slowna-k7q2-";
+const LANGS = {
+  pl:{name:"Polski", bonus:"abcdefghijklmnoprstuwyz"},
+  en:{name:"English", bonus:"abcdefghijlmnopqrstuv"},
+  de:{name:"Deutsch", bonus:"abcdefghiklmnoprstuwz"},
+  es:{name:"Español", bonus:"abcdefghijlmnopqrstuvz"},
+  fr:{name:"Français", bonus:"abcdefghijlmnopqrstuv"},
+};
+const DIFF = {easy:{min:400,name:"Łatwa"}, medium:{min:150,name:"Średnia"}, hard:{min:40,name:"Trudna"}};
+const MAX_LIVES = 3, MAX_PLAYERS = 4, MIN_TURN_MS = 4000, PROMPT_SAMPLE = 80000;
+const COLORS = ["#ffb347","#7cc4ff","#b78cff","#5fd68a"];
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const stripAcc = s => s.normalize("NFD").replace(/[̀-ͯ]/g, "");
+const normWord = s => String(s||"").toLowerCase().trim().replace(/[’`]/g,"'").slice(0,40);
+
+// ================== STAN LOKALNY ==================
+let peer = null, isHost = false, myId = null, roomCode = "", hostConn = null;
+let view = null;           // ostatni stan otrzymany od hosta
+let typing = {};           // pid -> tekst wpisywany na żywo
+let remainingMs = null, remainingAt = 0;
+
+// ================== DŹWIĘKI ==================
+let actx = null;
+function beep(freq, dur, type="sine", vol=.15, slide=0){
+  try{
+    actx = actx || new (window.AudioContext||window.webkitAudioContext)();
+    const o = actx.createOscillator(), g = actx.createGain(), t = actx.currentTime;
+    o.type = type; o.frequency.setValueAtTime(freq, t);
+    if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(30, freq+slide), t+dur);
+    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.0001, t+dur);
+    o.connect(g).connect(actx.destination); o.start(t); o.stop(t+dur);
+  }catch(e){}
+}
+function sfxBoom(){
+  try{
+    actx = actx || new (window.AudioContext||window.webkitAudioContext)();
+    const n = actx.sampleRate*.8, buf = actx.createBuffer(1,n,actx.sampleRate), d = buf.getChannelData(0);
+    for(let i=0;i<n;i++) d[i]=(Math.random()*2-1)*Math.pow(1-i/n,2.5);
+    const s = actx.createBufferSource(), f = actx.createBiquadFilter(), g = actx.createGain();
+    f.type="lowpass"; f.frequency.value=700; g.gain.value=.6; s.buffer=buf; s.connect(f).connect(g).connect(actx.destination); s.start();
+  }catch(e){}
+}
+const sfx = {
+  good:()=>{beep(660,.12,"triangle");setTimeout(()=>beep(990,.15,"triangle"),80)},
+  bad:()=>beep(180,.2,"square",.08),
+  life:()=>{[523,659,784,1046].forEach((f,i)=>setTimeout(()=>beep(f,.15,"triangle"),i*90))},
+  turn:()=>beep(880,.08,"sine",.1),
+  boom:sfxBoom,
+  win:()=>{[523,659,784,659,784,1046].forEach((f,i)=>setTimeout(()=>beep(f,.18,"triangle"),i*120))},
+};
+
+// ================== EKRANY ==================
+function show(id){ for (const s of ["home","lobby","game"]) $(s).classList.toggle("hidden", s!==id); }
+function homeErr(m){ $("homeErr").textContent = m||""; }
+
+$("nick").value = localStorage.getItem("bp_nick") || "";
+const hashCode = location.hash.replace("#","").toUpperCase();
+if (hashCode) $("joinCode").value = hashCode;
+
+function getNick(){
+  const n = $("nick").value.trim().slice(0,16);
+  if (!n){ homeErr("Wpisz nick."); $("nick").focus(); return null; }
+  localStorage.setItem("bp_nick", n); return n;
+}
+function randCode(){ const a="ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; let s=""; for(let i=0;i<5;i++) s+=a[Math.floor(Math.random()*a.length)]; return s; }
+
+$("btnCreate").onclick = () => { const n=getNick(); if(n) createRoom(n); };
+$("btnJoin").onclick = () => {
+  const n=getNick(); if(!n) return;
+  const c=$("joinCode").value.trim().toUpperCase();
+  if (c.length!==5) return homeErr("Kod pokoju ma 5 znaków.");
+  joinRoom(n,c);
+};
+$("joinCode").addEventListener("keydown", e=>{ if(e.key==="Enter") $("btnJoin").click(); });
+$("btnCopy").onclick = () => { $("roomLink").select(); navigator.clipboard?.writeText($("roomLink").value); $("btnCopy").textContent="Skopiowano!"; setTimeout(()=>$("btnCopy").textContent="Kopiuj link",1500); };
+$("btnLeave").onclick = () => leave();
+function leave(){ try{peer&&peer.destroy()}catch(e){} location.hash=""; location.reload(); }
+
+function busy(b){ $("btnCreate").disabled=b; $("btnJoin").disabled=b; }
+
+// ================== SIEĆ: HOST ==================
+function createRoom(nick, tries=0){
+  busy(true); homeErr("Tworzę pokój…");
+  roomCode = randCode();
+  peer = new Peer(PEER_PREFIX + roomCode);
+  peer.on("open", id => {
+    isHost = true; myId = id; homeErr("");
+    H.players = [{id:myId, name:nick, lives:2, alive:true, letters:[], lastWord:"", host:true}];
+    enterLobby(); hostBroadcast();
+    loadDict(H.settings.lang);
+  });
+  peer.on("connection", conn => {
+    conn.on("open", () => {
+      if (H.players.length >= MAX_PLAYERS){ conn.send({t:"error", msg:"Pokój jest pełny (max 4 graczy)."}); setTimeout(()=>conn.close(),300); return; }
+      if (H.phase === "playing"){ conn.send({t:"error", msg:"Gra już trwa — poczekaj na koniec rundy."}); setTimeout(()=>conn.close(),300); return; }
+      H.conns.set(conn.peer, conn);
+    });
+    conn.on("data", d => hostHandle(conn.peer, d));
+    conn.on("close", () => hostDrop(conn.peer));
+    conn.on("error", () => hostDrop(conn.peer));
+  });
+  peer.on("error", err => {
+    if (err.type === "unavailable-id" && tries < 5){ peer.destroy(); return createRoom(nick, tries+1); }
+    if (!isHost){ busy(false); homeErr("Błąd połączenia: " + err.type); }
+    else console.warn(err);
+  });
+  peer.on("disconnected", () => { if (isHost && !peer.destroyed) peer.reconnect(); });
+}
+
+// ================== SIEĆ: KLIENT ==================
+function joinRoom(nick, code){
+  busy(true); homeErr("Łączę z pokojem " + code + "…");
+  roomCode = code;
+  peer = new Peer();
+  peer.on("open", id => {
+    myId = id;
+    hostConn = peer.connect(PEER_PREFIX + code, {reliable:true});
+    const to = setTimeout(()=>{ if(!view){ busy(false); homeErr("Nie udało się połączyć. Sprawdź kod lub spróbuj ponownie."); } }, 15000);
+    hostConn.on("open", () => hostConn.send({t:"hello", name:nick}));
+    hostConn.on("data", d => { if (d && d.t==="state") clearTimeout(to); onMessage(d); });
+    hostConn.on("close", () => { if (view) showOverlay("<div class='big'>🔌</div><h2>Host zamknął pokój</h2><p class='sub'>Połączenie zostało przerwane.</p>", [["Wróć do menu", leave]]); });
+  });
+  peer.on("error", err => {
+    busy(false);
+    if (err.type === "peer-unavailable") homeErr("Nie znaleziono pokoju " + code + ".");
+    else homeErr("Błąd połączenia: " + err.type);
+  });
+}
+
+// wysyłanie akcji gracza (host obsługuje swoje akcje lokalnie)
+function act(msg){ if (isHost) hostHandle(myId, msg); else if (hostConn && hostConn.open) hostConn.send(msg); }
+
+// ================== LOGIKA HOSTA ==================
+const H = {
+  phase:"lobby", players:[], conns:new Map(), used:new Set(),
+  prompt:"", turn:null, bombEnd:0, winner:null, recent:[],
+  settings:{lang:"pl", diff:"medium", lives:2, fuseMin:10, fuseMax:25, showTimer:false},
+};
+const DICT = {}; // lang -> {set, prompts:{diff:[...]}}
+
+function loadDict(lang){
+  if (DICT[lang]) return Promise.resolve(DICT[lang]);
+  if (DICT[lang+"_p"]) return DICT[lang+"_p"];
+  updateLobbyStatus();
+  const p = new Promise((res, rej) => {
+    const s = document.createElement("script");
+    s.src = "words/" + lang + ".js";
+    s.onload = () => {
+      const raw = (window.BP_WORDS||{})[lang];
+      if (!raw) return rej(new Error("brak słownika"));
+      setTimeout(() => {
+        const arr = raw.split("\n");
+        const set = new Set(arr);
+        // liczymy, w ilu popularnych słowach występuje każda 2- i 3-literowa sylaba
+        const counts = new Map(), sample = Math.min(PROMPT_SAMPLE, arr.length);
+        for (let i=0;i<sample;i++){
+          const w = arr[i]; if (w.length<3) continue;
+          const seen = new Set();
+          for (let L=2; L<=3; L++) for (let j=0;j+L<=w.length;j++) seen.add(w.substr(j,L));
+          for (const k of seen) counts.set(k,(counts.get(k)||0)+1);
+        }
+        const prompts = {};
+        for (const [d,cfg] of Object.entries(DIFF)){
+          const upper = d==="hard" ? 400 : d==="medium" ? 2500 : Infinity;
+          prompts[d] = [...counts].filter(([k,c]) => c>=cfg.min && c<upper).map(([k])=>k);
+        }
+        delete window.BP_WORDS[lang];
+        DICT[lang] = {set, prompts, size:arr.length};
+        delete DICT[lang+"_p"];
+        res(DICT[lang]); updateLobbyStatus();
+      }, 20);
+    };
+    s.onerror = () => { delete DICT[lang+"_p"]; rej(new Error("Nie mogę wczytać words/"+lang+".js")); updateLobbyStatus("Nie udało się wczytać słownika ("+lang+")."); };
+    document.head.appendChild(s);
+  });
+  DICT[lang+"_p"] = p;
+  return p;
+}
+
+function hostState(){
+  return {
+    t:"state", phase:H.phase, room:roomCode, settings:H.settings,
+    players:H.players.map(p=>({id:p.id,name:p.name,lives:p.lives,alive:p.alive,letters:p.letters,lastWord:p.lastWord,host:!!p.host})),
+    prompt:H.prompt, turn:H.turn, winner:H.winner, used:H.used.size,
+    dictReady: !!DICT[H.settings.lang],
+    remaining: H.settings.showTimer && H.phase==="playing" ? Math.max(0,H.bombEnd-Date.now()) : null,
+  };
+}
+function hostSend(msg){
+  for (const c of H.conns.values()) if (c.open) { try{ c.send(msg); }catch(e){} }
+  onMessage(msg);
+}
+const hostBroadcast = () => hostSend(hostState());
+
+function hostHandle(pid, m){
+  if (!m || typeof m !== "object") return;
+  const p = H.players.find(x=>x.id===pid);
+  switch (m.t){
+    case "hello": {
+      if (p || H.phase==="playing" || H.players.length>=MAX_PLAYERS) return;
+      let name = String(m.name||"Gracz").trim().slice(0,16) || "Gracz";
+      while (H.players.some(x=>x.name===name)) name += "*";
+      H.players.push({id:pid, name, lives:H.settings.lives, alive:true, letters:[], lastWord:""});
+      hostBroadcast(); break;
+    }
+    case "settings": {
+      if (pid!==myId || H.phase==="playing") return;
+      const s = H.settings, v = m.s||{};
+      if (LANGS[v.lang]) s.lang = v.lang;
+      if (DIFF[v.diff]) s.diff = v.diff;
+      s.lives = Math.min(3, Math.max(1, +v.lives||2));
+      s.fuseMin = Math.min(60, Math.max(3, +v.fuseMin||10));
+      s.fuseMax = Math.min(90, Math.max(s.fuseMin, +v.fuseMax||25));
+      s.showTimer = !!v.showTimer;
+      loadDict(s.lang).then(hostBroadcast, ()=>{});
+      hostBroadcast(); break;
+    }
+    case "start": {
+      if (pid!==myId || H.phase==="playing" || H.players.length<2) return;
+      loadDict(H.settings.lang).then(startGame, e=>updateLobbyStatus(e.message));
+      break;
+    }
+    case "typing": {
+      if (!p || H.phase!=="playing" || H.turn!==pid) return;
+      hostSend({t:"typing", pid, text:normWord(m.text)}); break;
+    }
+    case "submit": {
+      if (!p || H.phase!=="playing" || H.turn!==pid) return;
+      submitWord(p, normWord(m.word)); break;
+    }
+    case "lobby": {
+      if (pid!==myId) return;
+      H.phase="lobby"; H.winner=null; H.prompt=""; H.players = H.players.filter(p=>!p.left);
+      hostBroadcast(); break;
+    }
+  }
+}
+
+function hostDrop(pid){
+  H.conns.delete(pid);
+  const i = H.players.findIndex(x=>x.id===pid);
+  if (i<0) return;
+  if (H.phase==="playing"){
+    const p = H.players[i];
+    const wasTurn = H.turn===pid;
+    p.alive=false; p.lives=0; p.left=true; p.name = p.name.replace(/ \(wyszedł\)$/,"") + " (wyszedł)";
+    if (checkWin()) return;
+    if (wasTurn) { H.turn = nextAlive(pid); newPrompt(); H.bombEnd = Math.max(H.bombEnd, Date.now()+MIN_TURN_MS); }
+  } else H.players.splice(i,1);
+  hostBroadcast();
+}
+
+function rnd(a,b){ return a + Math.random()*(b-a); }
+function newPrompt(){
+  const list = DICT[H.settings.lang].prompts[H.settings.diff];
+  let pr, n=0;
+  do { pr = list[Math.floor(Math.random()*list.length)]; } while (H.recent.includes(pr) && ++n<50);
+  H.prompt = pr; H.recent.push(pr); if (H.recent.length>30) H.recent.shift();
+}
+function newFuse(){ H.bombEnd = Date.now() + rnd(H.settings.fuseMin, H.settings.fuseMax)*1000; }
+function nextAlive(fromId){
+  const ps = H.players, i0 = ps.findIndex(p=>p.id===fromId);
+  for (let k=1;k<=ps.length;k++){ const p = ps[(i0+k)%ps.length]; if (p.alive) return p.id; }
+  return fromId;
+}
+
+function startGame(){
+  if (H.players.length<2) return;
+  H.players = H.players.filter(p=>!p.left);
+  if (H.players.length<2){ H.phase="lobby"; hostBroadcast(); return; }
+  H.phase="playing"; H.used.clear(); H.winner=null; H.recent=[];
+  for (const p of H.players){ p.lives=H.settings.lives; p.alive=true; p.letters=[]; p.lastWord=""; }
+  const first = H.players[Math.floor(Math.random()*H.players.length)];
+  H.turn = first.id; newPrompt(); newFuse();
+  hostSend({t:"typing_reset"});
+  hostBroadcast();
+}
+
+function submitWord(p, w){
+  const lang = H.settings.lang, dict = DICT[lang];
+  let reason = null;
+  if (!w) return;
+  if (!w.includes(H.prompt)) reason = "Słowo nie zawiera „"+H.prompt.toUpperCase()+"”";
+  else if (H.used.has(w)) reason = "To słowo już padło!";
+  else if (!dict.set.has(w)) reason = "Nie ma takiego słowa w słowniku";
+  if (reason){ hostSend({t:"event", kind:"bad", pid:p.id, word:w, reason}); return; }
+
+  H.used.add(w); p.lastWord = w;
+  const bonus = LANGS[lang].bonus;
+  for (const ch of stripAcc(w)) if (bonus.includes(ch) && !p.letters.includes(ch)) p.letters.push(ch);
+  let gotLife = false;
+  if (bonus.split("").every(ch=>p.letters.includes(ch))){
+    p.letters = [];
+    if (p.lives < MAX_LIVES){ p.lives++; gotLife = true; }
+  }
+  hostSend({t:"event", kind:"good", pid:p.id, word:w, life:gotLife});
+  H.turn = nextAlive(p.id); newPrompt();
+  H.bombEnd = Math.max(H.bombEnd, Date.now()+MIN_TURN_MS);
+  hostBroadcast();
+}
+
+function explode(){
+  const p = H.players.find(x=>x.id===H.turn);
+  if (p){ p.lives--; if (p.lives<=0){ p.lives=0; p.alive=false; } }
+  hostSend({t:"event", kind:"boom", pid:H.turn, prompt:H.prompt});
+  if (checkWin()) return;
+  H.turn = nextAlive(H.turn); newPrompt(); newFuse();
+  H.bombEnd += 1200; // chwila na animację wybuchu
+  hostBroadcast();
+}
+function checkWin(){
+  const alive = H.players.filter(p=>p.alive);
+  if (alive.length<=1){
+    H.phase="over"; H.winner = alive[0] ? alive[0].id : null; H.turn=null;
+    hostBroadcast(); return true;
+  }
+  return false;
+}
+
+setInterval(() => {
+  if (!isHost || H.phase!=="playing") return;
+  if (Date.now() >= H.bombEnd) explode();
+}, 100);
+setInterval(() => { if (isHost && H.phase==="playing" && H.settings.showTimer) hostSend({t:"timer", remaining:Math.max(0,H.bombEnd-Date.now())}); }, 500);
+
+// ================== KLIENT: OBSŁUGA WIADOMOŚCI ==================
+function onMessage(m){
+  if (!m) return;
+  if (m.t==="error"){ busy(false); homeErr(m.msg); return; }
+  if (m.t==="state"){
+    const prev = view; view = m;
+    if (m.remaining!=null){ remainingMs=m.remaining; remainingAt=performance.now(); } else remainingMs=null;
+    if (m.phase==="lobby"){ if (!prev || prev.phase!=="lobby") { enterLobby(); hideOverlay(); } renderLobby(); }
+    else {
+      if (m.phase==="playing" && (!prev || prev.phase!=="playing")){ typing={}; show("game"); hideOverlay(); $("hint").textContent=""; }
+      else if (!prev || prev.phase==="lobby") show("game");
+      if (prev && prev.turn!==m.turn){
+        if (m.turn) typing[m.turn]="";
+        if (m.turn===myId){ sfx.turn(); $("wordInput").value=""; }
+      }
+      renderGame();
+      if (m.phase==="over" && (!prev || prev.phase!=="over")) showGameOver();
+    }
+    return;
+  }
+  if (m.t==="typing"){ typing[m.pid]=m.text; renderTyping(m.pid); return; }
+  if (m.t==="typing_reset"){ typing={}; return; }
+  if (m.t==="timer"){ remainingMs=m.remaining; remainingAt=performance.now(); return; }
+  if (m.t==="event") onEvent(m);
+}
+
+function onEvent(e){
+  const el = document.querySelector('.player[data-id="'+CSS.escape(e.pid)+'"]');
+  const pname = view ? (view.players.find(p=>p.id===e.pid)||{}).name : "";
+  if (e.kind==="good"){
+    sfx.good(); if (e.life) setTimeout(sfx.life,200);
+    typing[e.pid]=e.word; renderTyping(e.pid);
+    if (el){ el.classList.add("flash-good"); setTimeout(()=>el.classList.remove("flash-good"),600); }
+    if (e.pid===myId){ hint(e.life ? "✔ "+e.word.toUpperCase()+" — wszystkie litery! +1 życie ❤" : "✔ "+e.word.toUpperCase(), "good"); }
+  } else if (e.kind==="bad"){
+    sfx.bad();
+    if (el){ el.classList.remove("flash-bad"); void el.offsetWidth; el.classList.add("flash-bad"); setTimeout(()=>el.classList.remove("flash-bad"),500); }
+    if (e.pid===myId) hint("✖ "+e.reason, "bad");
+  } else if (e.kind==="boom"){
+    sfx.boom();
+    const b=$("boom"); b.classList.remove("go"); void b.offsetWidth; b.classList.add("go");
+    typing[e.pid]="";
+    hint("💥 Bomba wybuchła u "+pname+"! (sylaba: "+String(e.prompt).toUpperCase()+")", e.pid===myId?"bad":"");
+  }
+}
+let hintT=null;
+function hint(t, cls){ const h=$("hint"); h.textContent=t; h.className="hint "+(cls||""); clearTimeout(hintT); hintT=setTimeout(()=>{h.textContent="";h.className="hint"},3500); }
+
+// ================== RENDER: LOBBY ==================
+function enterLobby(){
+  show("lobby");
+  $("roomCode").textContent = roomCode;
+  const base = location.href.split("#")[0];
+  $("roomLink").value = base + "#" + roomCode;
+  $("settingsHost").classList.toggle("hidden", !isHost);
+  $("settingsRO").classList.toggle("hidden", isHost);
+  $("btnStart").classList.toggle("hidden", !isHost);
+}
+function renderLobby(){
+  if (!view) return;
+  $("pcount").textContent = view.players.length;
+  let h = "";
+  view.players.forEach((p,i)=>{
+    h += `<li><span class="avatar" style="width:30px;height:30px;font-size:14px;margin:0;background:${COLORS[i%4]}">${esc(p.name[0].toUpperCase())}</span>
+      <span style="flex:1">${esc(p.name)}</span>${p.host?'<span class="badge">HOST</span>':""}${p.id===myId?'<span class="badge you">TY</span>':""}</li>`;
+  });
+  for (let i=view.players.length;i<MAX_PLAYERS;i++) h += `<li class="empty">Wolne miejsce…</li>`;
+  $("plist").innerHTML = h;
+  const s = view.settings;
+  if (isHost){
+    $("sLang").value=s.lang; $("sDiff").value=s.diff; $("sLives").value=s.lives;
+    if (document.activeElement!==$("sMin")) $("sMin").value=s.fuseMin;
+    if (document.activeElement!==$("sMax")) $("sMax").value=s.fuseMax;
+    $("sTimer").checked=s.showTimer;
+  } else {
+    $("settingsRO").innerHTML = `Język: <b>${LANGS[s.lang].name}</b><br>Trudność: <b>${DIFF[s.diff].name}</b><br>Życia: <b>${s.lives}</b><br>Lont: <b>${s.fuseMin}–${s.fuseMax} s</b><br>Licznik czasu: <b>${s.showTimer?"tak":"nie"}</b>`;
+  }
+  updateLobbyStatus();
+}
+function updateLobbyStatus(extra){
+  if (!view) return;
+  const n = view.players.length;
+  let t;
+  if (extra) t = extra;
+  else if (isHost){
+    const ready = !!DICT[H.settings.lang];
+    $("btnStart").disabled = n<2 || !ready;
+    t = !ready ? "Wczytuję słownik ("+LANGS[H.settings.lang].name+")…" : n<2 ? "Wyślij koledze kod albo link i poczekaj, aż dołączy." : "Gotowe! Możesz zaczynać.";
+    if (ready) t += ` (${DICT[H.settings.lang].size.toLocaleString("pl")} słów)`;
+  } else t = "Czekasz, aż host rozpocznie grę…";
+  $("lobbyStatus").textContent = t;
+}
+function pushSettings(){
+  if (!isHost) return;
+  act({t:"settings", s:{lang:$("sLang").value, diff:$("sDiff").value, lives:$("sLives").value, fuseMin:$("sMin").value, fuseMax:$("sMax").value, showTimer:$("sTimer").checked}});
+}
+["sLang","sDiff","sLives","sMin","sMax","sTimer"].forEach(id=>$(id).addEventListener("change", pushSettings));
+$("btnStart").onclick = () => act({t:"start"});
+
+// ================== RENDER: GRA ==================
+function seatAngle(i, n, meIdx){
+  // gracz lokalny zawsze na dole, reszta rozłożona po okręgu
+  const rel = ((i - (meIdx<0?0:meIdx)) % n + n) % n;
+  return Math.PI/2 + rel * (2*Math.PI/n);
+}
+function renderGame(){
+  if (!view) return;
+  $("gRoom").textContent = view.room; $("gLang").textContent = LANGS[view.settings.lang].name; $("gUsed").textContent = view.used;
+  $("prompt").textContent = view.phase==="playing" ? view.prompt : "";
+  const arena = $("arena"), ps = view.players, n = ps.length, meIdx = ps.findIndex(p=>p.id===myId);
+  const W = arena.clientWidth, Hh = arena.clientHeight, rx = Math.min(W*.36, 380), ry = Math.min(Hh*.36, 230);
+  const existing = new Set();
+  ps.forEach((p,i)=>{
+    existing.add(p.id);
+    let el = arena.querySelector('.player[data-id="'+CSS.escape(p.id)+'"]');
+    if (!el){
+      el = document.createElement("div"); el.className="player"; el.dataset.id=p.id;
+      el.innerHTML = `<div class="avatar"></div><div class="name"></div><div class="lives"></div><div class="typed"></div><div class="last"></div>`;
+      arena.appendChild(el);
+    }
+    const a = seatAngle(i,n,meIdx);
+    el.style.left = (W/2 + Math.cos(a)*rx)+"px"; el.style.top = (Hh/2 + Math.sin(a)*ry)+"px";
+    el.querySelector(".avatar").style.background = COLORS[i%4];
+    el.querySelector(".avatar").textContent = p.name[0].toUpperCase();
+    el.querySelector(".name").textContent = p.name + (p.id===myId?" (ty)":"");
+    el.querySelector(".lives").textContent = p.alive ? "❤".repeat(p.lives) : "💀";
+    el.querySelector(".last").textContent = p.lastWord ? "ostatnie: "+p.lastWord : "";
+    el.classList.toggle("me", p.id===myId);
+    el.classList.toggle("dead", !p.alive);
+    el.classList.toggle("active", p.id===view.turn);
+    renderTyping(p.id);
+    if (p.id===view.turn){
+      const ang = Math.atan2(Math.sin(a)*ry, Math.cos(a)*rx);
+      $("arrow").style.transform = `rotate(${ang}rad)`;
+    }
+  });
+  arena.querySelectorAll(".player").forEach(el=>{ if(!existing.has(el.dataset.id)) el.remove(); });
+  $("arrow").style.opacity = view.turn ? 1 : 0;
+
+  // litery bonusowe gracza lokalnego
+  const me = ps[meIdx];
+  const bonus = LANGS[view.settings.lang].bonus;
+  $("letters").innerHTML = bonus.split("").map(ch=>`<span class="${me&&me.letters.includes(ch)?"on":""}">${ch}</span>`).join("");
+
+  const inp = $("wordInput"), my = view.turn===myId && view.phase==="playing";
+  inp.classList.toggle("myturn", my);
+  inp.disabled = !(me && me.alive) || view.phase!=="playing";
+  inp.placeholder = !me||!me.alive ? "Odpadłeś — oglądaj dalej 👀" : my ? "Twoja tura! Wpisz słowo z „"+view.prompt.toUpperCase()+"” i Enter" : "Czekaj na swoją turę…";
+  if (my && !inp.disabled) inp.focus();
+}
+function renderTyping(pid){
+  const el = document.querySelector('.player[data-id="'+CSS.escape(pid)+'"] .typed');
+  if (!el || !view) return;
+  const t = typing[pid]||"", pr = view.prompt;
+  const i = pr ? t.indexOf(pr) : -1;
+  el.innerHTML = i<0 ? esc(t) : esc(t.slice(0,i))+'<span class="hl">'+esc(pr)+'</span>'+esc(t.slice(i+pr.length));
+}
+window.addEventListener("resize", ()=>{ if(view && view.phase!=="lobby") renderGame(); });
+
+$("wordInput").addEventListener("input", e=>{
+  if (!view || view.turn!==myId) return;
+  act({t:"typing", text:e.target.value});
+});
+$("wordInput").addEventListener("keydown", e=>{
+  if (e.key!=="Enter") return;
+  e.preventDefault();
+  if (!view || view.turn!==myId) return;
+  const w = e.target.value; if (!w.trim()) return;
+  act({t:"submit", word:w});
+  e.target.value = "";
+});
+
+// licznik czasu (opcjonalny) + drżenie bomby
+(function loop(){
+  if (view && view.phase==="playing" && remainingMs!=null){
+    const r = Math.max(0, remainingMs - (performance.now()-remainingAt));
+    $("timer").textContent = (r/1000).toFixed(1)+" s";
+  } else $("timer").textContent = "";
+  requestAnimationFrame(loop);
+})();
+
+// ================== KONIEC GRY ==================
+function showGameOver(){
+  const w = view.players.find(p=>p.id===view.winner);
+  sfx.win();
+  const body = w ? `<div class="big">🏆</div><h2 style="margin:0">${esc(w.name)} wygrywa!</h2><p class="sub" style="margin-top:8px">Padło ${view.used} słów.</p>`
+                 : `<div class="big">💥</div><h2>Remis — wszyscy wylecieli!</h2>`;
+  const btns = isHost ? [["Zagraj ponownie", ()=>{ hideOverlay(); act({t:"start"}); }], ["Wróć do lobby", ()=>act({t:"lobby"}), true]]
+                      : [["Czekam na hosta…", null]];
+  showOverlay(body, btns);
+}
+function showOverlay(html, btns){
+  $("ovBody").innerHTML = html;
+  const b = $("ovBtns"); b.innerHTML="";
+  for (const [label, fn, ghost] of btns){
+    const el = document.createElement("button"); el.textContent=label;
+    if (ghost) el.className="ghost";
+    if (fn) el.onclick=fn; else el.disabled=true;
+    b.appendChild(el);
+  }
+  $("overlay").classList.remove("hidden");
+}
+function hideOverlay(){ $("overlay").classList.add("hidden"); }
+</script>
+</body>
+</html>

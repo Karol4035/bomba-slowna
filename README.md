@@ -1,0 +1,16 @@
+# Bomba Słowna (2–4 graczy, online bez serwera)
+
+Wpisz słowo zawierające sylabę z bomby, zanim wybuchnie. Kto straci wszystkie życia, odpada.
+Słowo z każdą literą alfabetu (pasek na dole) = +1 życie (max 3).
+
+## Jak zagrać z kolegą
+1. Wrzuć cały folder (`index.html` + `words/`) na darmowy hosting, np. **GitHub Pages** lub **Netlify Drop** (app.netlify.com/drop).
+2. Otwórz stronę → wpisz nick → **Stwórz pokój**.
+3. Wyślij koledze **link** (albo 5-znakowy kod) — on wpisuje nick i klika **Dołącz**.
+4. Host wybiera język i ustawienia → **Start gry**.
+
+Połączenie idzie bezpośrednio między przeglądarkami (WebRTC / PeerJS) — nie potrzebujesz własnego serwera.
+Możesz też po prostu wysłać koledze cały folder i każdy otwiera `index.html` u siebie (wtedy podajesz mu kod pokoju).
+
+Języki: polski, angielski, niemiecki, hiszpański, francuski.
+Słowniki (`words/*.js`) zbudowane skryptem `tools/build_words.py` z list FrequencyWords (hermitdave).
