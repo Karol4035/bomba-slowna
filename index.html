@@ -496,17 +496,7 @@ function loadDict(lang){
       const raw = (window.BP_WORDS||{})[lang];
       if (!raw) return rej(new Error("brak słownika"));
       setTimeout(() => {
-        const arr = raw.split("\n");
-        // krótkie "słowa" z listy frekwencyjnej to często śmieci (np. "cze", "prz"),
-        // więc 3-literowe akceptujemy tylko z top 10 tys., 4-literowe z top 50 tys.
-        const set = new Set();
-        for (let i=0;i<arr.length;i++){
-          const w = arr[i], L = [...w].length;
-          if (L < 3) continue;
-          if (L === 3 && i >= 10000) continue;
-          if (L === 4 && i >= 50000) continue;
-          set.add(w);
-        }
+        const arr = raw.top.split("\n");
         // liczymy, w ilu popularnych słowach występuje każda 2- i 3-literowa sylaba
         const counts = new Map(), sample = Math.min(PROMPT_SAMPLE, arr.length);
         for (let i=0;i<sample;i++){
@@ -521,7 +511,7 @@ function loadDict(lang){
           prompts[d] = [...counts].filter(([k,c]) => c>=cfg.min && c<upper).map(([k])=>k);
         }
         delete window.BP_WORDS[lang];
-        DICT[lang] = {set, prompts, size:set.size};
+        DICT[lang] = {prompts, size:raw.size, nb:raw.buckets, buckets:new Map()};
         delete DICT[lang+"_p"];
         res(DICT[lang]); updateLobbyStatus();
       }, 20);
@@ -531,6 +521,24 @@ function loadDict(lang){
   });
   DICT[lang+"_p"] = p;
   return p;
+}
+
+// pełny słownik jest podzielony na kubełki (words/<lang>/<n>.txt) — pobieramy tylko potrzebny
+function fnv(w){ let h = 0x811c9dc5; for (let i=0;i<w.length;i++){ h ^= w.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h; }
+function bucketOf(lang, n){
+  const d = DICT[lang];
+  if (!d.buckets.has(n)){
+    const pr = fetch("words/"+lang+"/"+n+".txt").then(r => { if (!r.ok) throw new Error(r.status); return r.text(); })
+      .then(t => new Set(t.split("\n")))
+      .catch(e => { d.buckets.delete(n); throw e; });
+    d.buckets.set(n, pr);
+  }
+  return d.buckets.get(n);
+}
+async function isWord(lang, w){
+  const d = DICT[lang];
+  const set = await bucketOf(lang, fnv(w) % d.nb);
+  return set.has(w);
 }
 
 function hostState(){
@@ -632,14 +640,25 @@ function startGame(){
   hostBroadcast();
 }
 
-function submitWord(p, w){
-  const lang = H.settings.lang, dict = DICT[lang];
+async function submitWord(p, w){
+  const lang = H.settings.lang;
   let reason = null;
-  if (!w) return;
-  if (!w.includes(H.prompt)) reason = "Słowo nie zawiera „"+H.prompt.toUpperCase()+"”";
-  else if (w === H.prompt) reason = "Sama sylaba się nie liczy — wpisz całe słowo";
+  if (!w || p.checking) return;
+  const prompt = H.prompt;
+  if (!w.includes(prompt)) reason = "Słowo nie zawiera „"+prompt.toUpperCase()+"”";
+  else if (w === prompt) reason = "Sama sylaba się nie liczy — wpisz całe słowo";
   else if (H.used.has(w)) reason = "To słowo już padło!";
-  else if (!dict.set.has(w)) reason = "Nie ma takiego słowa w słowniku";
+  else {
+    p.checking = true;
+    let ok;
+    try { ok = await isWord(lang, w); }
+    catch(e){ p.checking = false; hostSend({t:"event", kind:"bad", pid:p.id, word:w, reason:"Błąd wczytywania słownika — spróbuj jeszcze raz"}); return; }
+    p.checking = false;
+    // w międzyczasie bomba mogła wybuchnąć albo tura się zmienić
+    if (H.phase!=="playing" || H.turn!==p.id || H.prompt!==prompt) return;
+    if (!ok) reason = "Nie ma takiego słowa w słowniku";
+    else if (H.used.has(w)) reason = "To słowo już padło!";
+  }
   if (reason){ hostSend({t:"event", kind:"bad", pid:p.id, word:w, reason}); return; }
 
   H.used.add(w); p.lastWord = w;

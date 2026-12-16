@@ -8,14 +8,14 @@ const { WebSocketServer } = require("ws");
 
 const PORT = +process.env.PORT || 3000;
 const ROOT = __dirname;
-const TYPES = { ".html":"text/html; charset=utf-8", ".js":"application/javascript; charset=utf-8", ".css":"text/css", ".png":"image/png", ".ico":"image/x-icon", ".md":"text/plain; charset=utf-8" };
+const TYPES = { ".html":"text/html; charset=utf-8", ".js":"application/javascript; charset=utf-8", ".css":"text/css", ".png":"image/png", ".ico":"image/x-icon", ".md":"text/plain; charset=utf-8", ".txt":"text/plain; charset=utf-8" };
 
 const server = http.createServer((req, res) => {
   let p = decodeURIComponent(req.url.split("?")[0]);
   if (p === "/") p = "/index.html";
   if (p === "/lan.js") { res.writeHead(200, {"Content-Type":TYPES[".js"], "Cache-Control":"no-store"}); return res.end("window.BP_LAN=true;"); }
   const file = path.join(ROOT, path.normalize(p));
-  if (!file.startsWith(ROOT) || file.includes("node_modules") || !/^\/(index\.html|words\/[a-z]{2}\.js)$/.test(p)) { res.writeHead(404); return res.end("404"); }
+  if (!file.startsWith(ROOT) || file.includes("node_modules") || !/^\/(index\.html|words\/[a-z]{2}\.js|words\/[a-z]{2}\/\d{1,4}\.txt)$/.test(p)) { res.writeHead(404); return res.end("404"); }
   fs.readFile(file, (err, data) => {
     if (err) { res.writeHead(404); return res.end("404"); }
     res.writeHead(200, {"Content-Type": TYPES[path.extname(file)] || "application/octet-stream", "Cache-Control": p==="/index.html" ? "no-store" : "max-age=3600"});

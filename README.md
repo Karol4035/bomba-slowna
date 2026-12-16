@@ -13,7 +13,12 @@ Połączenie idzie bezpośrednio między przeglądarkami (WebRTC / PeerJS) — n
 Możesz też po prostu wysłać koledze cały folder i każdy otwiera `index.html` u siebie (wtedy podajesz mu kod pokoju).
 
 Języki: polski, angielski, niemiecki, hiszpański, francuski.
-Słowniki (`words/*.js`) zbudowane skryptem `tools/build_words.py` z list FrequencyWords (hermitdave).
+Słowniki zbudowane skryptem `tools/build_words.py`:
+- polski: **Słownik SJP.PL – wersja do gier słownych** (https://sjp.pl, licencja GPL 2 / CC BY 4.0),
+- angielski: dwyl/english-words,
+- niemiecki, hiszpański, francuski: listy frekwencyjne hermitdave/FrequencyWords.
+
+Uwaga: strona musi być otwarta przez http (GitHub Pages albo `server.js`), nie jako plik z dysku.
 
 ## Gra w sieci lokalnej (serwer na twoim komputerze)
 1. Kliknij dwukrotnie `start-serwer.bat` (albo `node server.js`). Wymaga Node.js.
