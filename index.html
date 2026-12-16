@@ -485,7 +485,7 @@ const H = {
 };
 const DICT = {};
 const DICT_ERR = {};
-const DICT_VER = "3"; // zmień przy przebudowie słowników, żeby przeglądarki nie brały starych z pamięci // lang -> {set, prompts:{diff:[...]}}
+const DICT_VER = "4"; // zmień przy przebudowie słowników, żeby przeglądarki nie brały starych z pamięci // lang -> {set, prompts:{diff:[...]}}
 
 function loadDict(lang){
   if (DICT[lang]) return Promise.resolve(DICT[lang]);

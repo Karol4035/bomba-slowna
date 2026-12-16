@@ -14,7 +14,7 @@ Możesz też po prostu wysłać koledze cały folder i każdy otwiera `index.htm
 
 Języki: polski, angielski, niemiecki, hiszpański, francuski.
 Słowniki zbudowane skryptem `tools/build_words.py`:
-- polski: **Słownik SJP.PL – wersja do gier słownych** (https://sjp.pl, licencja GPL 2 / CC BY 4.0),
+- polski: **Słownik SJP.PL – wersja do gier słownych + słownik odmian (z nazwami własnymi)** (https://sjp.pl, licencja GPL 2 / CC BY 4.0),
 - angielski: dwyl/english-words,
 - niemiecki, hiszpański, francuski: listy frekwencyjne hermitdave/FrequencyWords.
 

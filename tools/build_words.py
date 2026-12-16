@@ -7,6 +7,7 @@
 Źródła (pliki w <katalog>):
   <lang>.txt     – listy frekwencyjne hermitdave/FrequencyWords (xx_full.txt), "słowo liczba"
   slowa.txt      – słownik SJP.PL do gier słownych (polski), https://sjp.pl/sl/growy/
+  odm.txt        – słownik odmian SJP.PL (z nazwami własnymi), https://sjp.pl/sl/odmiany/
   en_dict.txt    – dwyl/english-words words_alpha.txt (angielski)
 
 Użycie: python tools/build_words.py <katalog>
@@ -22,6 +23,8 @@ ALPHA = {
     "fr": "abcdefghijklmnopqrstuvwxyzàâæçéèêëîïôœùûüÿ",
 }
 DICT_FILES = {"pl": "slowa.txt", "en": "en_dict.txt"}
+# dodatkowo: pełny słownik odmian SJP.PL (zawiera też nazwy własne: miasta, państwa, imiona…)
+EXTRA_ODM = {"pl": "odm.txt"}
 PROMPT_WORDS = 80000
 
 
@@ -63,6 +66,13 @@ for lang, alpha in ALPHA.items():
                 w = line.strip().lower()
                 if len(w) >= 2 and ok.match(w):
                     words.add(w)
+        if lang in EXTRA_ODM:
+            with open(os.path.join(src, EXTRA_ODM[lang]), encoding="utf-8") as f:
+                for line in f:
+                    for w in line.strip().split(", "):
+                        w = w.strip().lower()
+                        if len(w) >= 2 and ok.match(w):  # pomija formy wielowyrazowe
+                            words.add(w)
         prompt_src = [w for w in freq if w in words][:PROMPT_WORDS]
     else:
         # brak prawdziwego słownika: lista frekwencyjna, krótkie słowa tylko popularne
