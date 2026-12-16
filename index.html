@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Bomba Słowna — multiplayer</title>
 <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
 <style>
   :root{
     --bg:#14121c; --panel:#1f1c2b; --panel2:#2a2639; --line:#3a3550;
@@ -159,7 +160,7 @@
 <!-- GRA -->
 <div id="game" class="hidden">
   <div class="topbar">
-    <div>Pokój <b id="gRoom"></b> · Język <b id="gLang"></b></div>
+    <div>Pokój <b id="gRoom"></b> · Język <b id="gLang"></b> · <span id="gNet"></span></div>
     <div>Użyte słowa: <b id="gUsed">0</b></div>
   </div>
   <div class="arena" id="arena">
@@ -260,61 +261,192 @@ $("btnJoin").onclick = () => {
 $("joinCode").addEventListener("keydown", e=>{ if(e.key==="Enter") $("btnJoin").click(); });
 $("btnCopy").onclick = () => { $("roomLink").select(); navigator.clipboard?.writeText($("roomLink").value); $("btnCopy").textContent="Skopiowano!"; setTimeout(()=>$("btnCopy").textContent="Kopiuj link",1500); };
 $("btnLeave").onclick = () => leave();
-function leave(){ try{peer&&peer.destroy()}catch(e){} location.hash=""; location.reload(); }
+function leave(){ try{ netClose(); }catch(e){} location.hash=""; location.reload(); }
 
 function busy(b){ $("btnCreate").disabled=b; $("btnJoin").disabled=b; }
 
-// ================== SIEĆ: HOST ==================
-function createRoom(nick, tries=0){
-  busy(true); homeErr("Tworzę pokój…");
-  roomCode = randCode();
-  peer = new Peer(PEER_PREFIX + roomCode);
-  peer.on("open", id => {
-    isHost = true; myId = id; homeErr("");
-    H.players = [{id:myId, name:nick, lives:2, alive:true, letters:[], lastWord:"", host:true}];
-    enterLobby(); hostBroadcast();
-    loadDict(H.settings.lang);
-  });
-  peer.on("connection", conn => {
-    conn.on("open", () => {
-      if (H.players.length >= MAX_PLAYERS){ conn.send({t:"error", msg:"Pokój jest pełny (max 4 graczy)."}); setTimeout(()=>conn.close(),300); return; }
-      if (H.phase === "playing"){ conn.send({t:"error", msg:"Gra już trwa — poczekaj na koniec rundy."}); setTimeout(()=>conn.close(),300); return; }
-      H.conns.set(conn.peer, conn);
-    });
-    conn.on("data", d => hostHandle(conn.peer, d));
-    conn.on("close", () => hostDrop(conn.peer));
-    conn.on("error", () => hostDrop(conn.peer));
-  });
-  peer.on("error", err => {
-    if (err.type === "unavailable-id" && tries < 5){ peer.destroy(); return createRoom(nick, tries+1); }
-    if (!isHost){ busy(false); homeErr("Błąd połączenia: " + err.type); }
-    else console.warn(err);
-  });
-  peer.on("disconnected", () => { if (isHost && !peer.destroyed) peer.reconnect(); });
+// ================== SIEĆ ==================
+// Dwie drogi połączenia naraz:
+//  1) bezpośrednio przeglądarka–przeglądarka (WebRTC / PeerJS),
+//  2) przez publiczny serwer pośredniczący MQTT (działa za każdym routerem / NAT-em).
+// Wygrywa ta, która pierwsza zadziała.
+const MQTT_TOPIC = "bomba-slowna-k7q2";
+const MQTT_BROKERS = ["wss://broker.hivemq.com:8884/mqtt", "wss://broker.emqx.io:8084/mqtt"];
+const PEER_OPTS = {config:{iceServers:[
+  {urls:"stun:stun.l.google.com:19302"},{urls:"stun:stun1.l.google.com:19302"},{urls:"stun:stun.cloudflare.com:3478"},
+  {urls:"turn:eu-0.turn.peerjs.com:3478",username:"peerjs",credential:"peerjsp"},
+  {urls:"turn:us-0.turn.peerjs.com:3478",username:"peerjs",credential:"peerjsp"},
+]}};
+const myCid = "p" + Math.random().toString(36).slice(2,12);
+let mqttClients = [], netKind = "";
+
+function mqttConnect(url, onConnect, onMsg){
+  if (!window.mqtt) return null;
+  let c;
+  try { c = mqtt.connect(url, {clientId:"bs_"+Math.random().toString(16).slice(2,12), connectTimeout:8000, reconnectPeriod:3000, keepalive:30, clean:true}); }
+  catch(e){ return null; }
+  c.on("connect", () => onConnect(c));
+  c.on("message", (topic, payload) => { try{ onMsg(c, topic, JSON.parse(payload.toString())); }catch(e){} });
+  c.on("error", e => console.warn("mqtt", url, e && e.message));
+  mqttClients.push(c);
+  return c;
+}
+function netClose(){
+  if (!isHost && hostConn && hostConn.kind==="mqtt") { try{ hostConn.send({t:"bye"}); }catch(e){} }
+  for (const c of mqttClients) { try{ c.end(true); }catch(e){} }
+  mqttClients = [];
+  try{ peer && peer.destroy(); }catch(e){}
+}
+window.addEventListener("beforeunload", () => { try{ netClose(); }catch(e){} });
+
+// ---------- HOST ----------
+function hostAccept(pid, tr, m){
+  // tr = {kind, send(msg), close(), ...}
+  const known = H.conns.get(pid);
+  if (known) return known === tr || known.key === tr.key;
+  if (H.players.length >= MAX_PLAYERS){ tr.send({t:"error", msg:"Pokój jest pełny (max 4 graczy)."}); return false; }
+  if (H.phase === "playing"){ tr.send({t:"error", msg:"Gra już trwa — poczekaj na koniec rundy."}); return false; }
+  tr.lastSeen = Date.now();
+  H.conns.set(pid, tr);
+  return true;
+}
+function hostFrom(pid, tr, m){
+  if (!m || typeof m !== "object" || typeof pid !== "string" || pid.length>40) return;
+  if (m.t === "hello"){ if (!hostAccept(pid, tr, m)) return; }
+  const cur = H.conns.get(pid);
+  if (!cur || cur.key !== tr.key) return;          // wiadomość z nieaktywnej drogi
+  cur.lastSeen = Date.now();
+  if (m.t === "ping") return;
+  if (m.t === "bye") return hostDrop(pid);
+  hostHandle(pid, m);
 }
 
-// ================== SIEĆ: KLIENT ==================
+function createRoom(nick, tries=0){
+  busy(true); homeErr("Tworzę pokój…");
+  netClose();
+  roomCode = randCode();
+  const myCode = roomCode;
+  let entered = false;
+  const enter = () => {
+    if (entered) return; entered = true;
+    isHost = true; myId = myCid; homeErr("");
+    H.players = [{id:myId, name:nick, lives:H.settings.lives, alive:true, letters:[], lastWord:"", host:true}];
+    enterLobby(); hostBroadcast();
+    loadDict(H.settings.lang);
+  };
+
+  // droga 1: PeerJS
+  try {
+    peer = new Peer(PEER_PREFIX + roomCode, PEER_OPTS);
+    peer.on("open", enter);
+    peer.on("connection", conn => {
+      const tr = {kind:"p2p", key:"p2p:"+conn.connectionId, send:m=>{ if(conn.open) conn.send(m); }, close:()=>conn.close()};
+      conn.on("data", d => { if (d && d.t==="hello" && typeof d.id==="string") conn._pid = d.id; if (conn._pid) hostFrom(conn._pid, tr, d); });
+      const drop = () => { const c = conn._pid && H.conns.get(conn._pid); if (c && c.key===tr.key) hostDrop(conn._pid); };
+      conn.on("close", drop); conn.on("error", drop);
+    });
+    peer.on("error", err => {
+      if (err.type === "unavailable-id" && tries < 5 && !entered) return createRoom(nick, tries+1);
+      console.warn("peer", err.type);
+    });
+    peer.on("disconnected", () => { if (peer && !peer.destroyed) setTimeout(()=>{ try{ peer.reconnect(); }catch(e){} }, 2000); });
+  } catch(e){ console.warn(e); }
+
+  // droga 2: MQTT (każdy broker osobno, dla pewności)
+  const base = MQTT_TOPIC + "/" + roomCode;
+  for (const url of MQTT_BROKERS){
+    mqttConnect(url, c => { c.subscribe(base + "/h", {qos:0}); enter(); }, (c, topic, env) => {
+      if (!env || typeof env.from !== "string") return;
+      const pid = env.from;
+      const tr = {kind:"mqtt", key:"mqtt:"+url+":"+pid, send:m=>c.publish(base+"/c/"+pid, JSON.stringify(m)), close:()=>{}};
+      hostFrom(pid, tr, env.m);
+    });
+  }
+  setTimeout(() => { if (!entered && !isHost && roomCode===myCode){ busy(false); homeErr("Nie mogę utworzyć pokoju — sprawdź internet i spróbuj ponownie."); } }, 15000);
+}
+
+// pilnowanie graczy połączonych przez MQTT (brak "rozłączenia" w tym protokole)
+setInterval(() => {
+  if (!isHost) return;
+  const now = Date.now();
+  for (const [pid, tr] of [...H.conns]){
+    if (tr.kind !== "mqtt") continue;
+    tr.send({t:"ping"});
+    if (now - tr.lastSeen > 15000) hostDrop(pid);
+  }
+}, 3000);
+
+// ---------- KLIENT ----------
 function joinRoom(nick, code){
   busy(true); homeErr("Łączę z pokojem " + code + "…");
-  roomCode = code;
-  peer = new Peer();
-  peer.on("open", id => {
-    myId = id;
-    hostConn = peer.connect(PEER_PREFIX + code, {reliable:true});
-    const to = setTimeout(()=>{ if(!view){ busy(false); homeErr("Nie udało się połączyć. Sprawdź kod lub spróbuj ponownie."); } }, 15000);
-    hostConn.on("open", () => hostConn.send({t:"hello", name:nick}));
-    hostConn.on("data", d => { if (d && d.t==="state") clearTimeout(to); onMessage(d); });
-    hostConn.on("close", () => { if (view) showOverlay("<div class='big'>🔌</div><h2>Host zamknął pokój</h2><p class='sub'>Połączenie zostało przerwane.</p>", [["Wróć do menu", leave]]); });
-  });
-  peer.on("error", err => {
-    busy(false);
-    if (err.type === "peer-unavailable") homeErr("Nie znaleziono pokoju " + code + ".");
-    else homeErr("Błąd połączenia: " + err.type);
-  });
+  netClose();
+  roomCode = code; myId = myCid;
+  const hello = {t:"hello", id:myCid, name:nick};
+  let chosen = null, lastFromHost = Date.now(), failed = false;
+  const candidates = [];
+
+  const receive = (tr, d) => {
+    if (!d) return;
+    if (failed) return;
+    if (!chosen){
+      if (d.t !== "state" && d.t !== "error") return;
+      chosen = tr; hostConn = tr; netKind = tr.kind;
+      // zamknij pozostałe drogi
+      for (const o of candidates) if (o !== tr) { try{ o.close(); }catch(e){} }
+    }
+    if (tr !== chosen) return;
+    lastFromHost = Date.now();
+    if (d.t === "ping") return;
+    if (d.t === "error"){ failed = true; chosen = null; hostConn = null; netClose(); }
+    onMessage(d);
+  };
+  const hostGone = () => {
+    if (view) showOverlay("<div class='big'>🔌</div><h2>Utracono połączenie z hostem</h2><p class='sub'>Host zamknął pokój albo stracił internet.</p>", [["Wróć do menu", leave]]);
+  };
+
+  // droga 1: PeerJS
+  try {
+    peer = new Peer(PEER_OPTS);
+    peer.on("open", () => {
+      const conn = peer.connect(PEER_PREFIX + code, {reliable:true});
+      const tr = {kind:"p2p", send:m=>{ if(conn.open) conn.send(m); }, close:()=>{ try{ conn.close(); peer.destroy(); }catch(e){} }};
+      candidates.push(tr);
+      conn.on("open", () => conn.send(hello));
+      conn.on("data", d => receive(tr, d));
+      conn.on("close", () => { if (chosen === tr) hostGone(); });
+    });
+    peer.on("error", err => console.warn("peer", err.type));
+  } catch(e){ console.warn(e); }
+
+  // droga 2: MQTT
+  const base = MQTT_TOPIC + "/" + code;
+  for (const url of MQTT_BROKERS){
+    let tr = null;
+    mqttConnect(url, c => {
+      c.subscribe(base + "/c/" + myCid, {qos:0}, () => {
+        if (!tr){
+          tr = {kind:"mqtt", send:m=>c.publish(base+"/h", JSON.stringify({from:myCid, m})), close:()=>{ try{ c.end(true); }catch(e){} }};
+          candidates.push(tr);
+        }
+        if (!chosen) tr.send(hello); else if (chosen !== tr) tr.close();
+      });
+    }, (c, topic, d) => { if (tr) receive(tr, d); });
+  }
+
+  // ping do hosta + wykrywanie zerwania (MQTT)
+  const iv = setInterval(() => {
+    if (!chosen) return;
+    if (chosen.kind === "mqtt"){
+      chosen.send({t:"ping"});
+      if (Date.now() - lastFromHost > 15000){ clearInterval(iv); hostGone(); }
+    }
+  }, 3000);
+
+  setTimeout(() => { if (!chosen && !view && !failed){ busy(false); netClose(); homeErr("Nie znaleziono pokoju " + code + ". Sprawdź kod i czy host ma otwartą stronę."); } }, 15000);
 }
 
 // wysyłanie akcji gracza (host obsługuje swoje akcje lokalnie)
-function act(msg){ if (isHost) hostHandle(myId, msg); else if (hostConn && hostConn.open) hostConn.send(msg); }
+function act(msg){ if (isHost) hostHandle(myId, msg); else if (hostConn) hostConn.send(msg); }
 
 // ================== LOGIKA HOSTA ==================
 const H = {
@@ -373,7 +505,7 @@ function hostState(){
   };
 }
 function hostSend(msg){
-  for (const c of H.conns.values()) if (c.open) { try{ c.send(msg); }catch(e){} }
+  for (const c of H.conns.values()) { try{ c.send(msg); }catch(e){} }
   onMessage(msg);
 }
 const hostBroadcast = () => hostSend(hostState());
@@ -616,7 +748,7 @@ function seatAngle(i, n, meIdx){
 }
 function renderGame(){
   if (!view) return;
-  $("gRoom").textContent = view.room; $("gLang").textContent = LANGS[view.settings.lang].name; $("gUsed").textContent = view.used;
+  $("gRoom").textContent = view.room; $("gNet").textContent = isHost ? "jesteś hostem" : (netKind==="mqtt" ? "połączenie przez serwer" : "połączenie bezpośrednie"); $("gLang").textContent = LANGS[view.settings.lang].name; $("gUsed").textContent = view.used;
   $("prompt").textContent = view.phase==="playing" ? view.prompt : "";
   const arena = $("arena"), ps = view.players, n = ps.length, meIdx = ps.findIndex(p=>p.id===myId);
   const W = arena.clientWidth, Hh = arena.clientHeight, rx = Math.min(W*.36, 380), ry = Math.min(Hh*.36, 230);
