@@ -497,7 +497,16 @@ function loadDict(lang){
       if (!raw) return rej(new Error("brak słownika"));
       setTimeout(() => {
         const arr = raw.split("\n");
-        const set = new Set(arr);
+        // krótkie "słowa" z listy frekwencyjnej to często śmieci (np. "cze", "prz"),
+        // więc 3-literowe akceptujemy tylko z top 10 tys., 4-literowe z top 50 tys.
+        const set = new Set();
+        for (let i=0;i<arr.length;i++){
+          const w = arr[i], L = [...w].length;
+          if (L < 3) continue;
+          if (L === 3 && i >= 10000) continue;
+          if (L === 4 && i >= 50000) continue;
+          set.add(w);
+        }
         // liczymy, w ilu popularnych słowach występuje każda 2- i 3-literowa sylaba
         const counts = new Map(), sample = Math.min(PROMPT_SAMPLE, arr.length);
         for (let i=0;i<sample;i++){
@@ -512,7 +521,7 @@ function loadDict(lang){
           prompts[d] = [...counts].filter(([k,c]) => c>=cfg.min && c<upper).map(([k])=>k);
         }
         delete window.BP_WORDS[lang];
-        DICT[lang] = {set, prompts, size:arr.length};
+        DICT[lang] = {set, prompts, size:set.size};
         delete DICT[lang+"_p"];
         res(DICT[lang]); updateLobbyStatus();
       }, 20);
@@ -628,6 +637,7 @@ function submitWord(p, w){
   let reason = null;
   if (!w) return;
   if (!w.includes(H.prompt)) reason = "Słowo nie zawiera „"+H.prompt.toUpperCase()+"”";
+  else if (w === H.prompt) reason = "Sama sylaba się nie liczy — wpisz całe słowo";
   else if (H.used.has(w)) reason = "To słowo już padło!";
   else if (!dict.set.has(w)) reason = "Nie ma takiego słowa w słowniku";
   if (reason){ hostSend({t:"event", kind:"bad", pid:p.id, word:w, reason}); return; }
