@@ -361,7 +361,7 @@ function createRoom(nick, tries=0){
     isHost = true; myId = myCid; homeErr("");
     H.players = [{id:myId, name:nick, lives:H.settings.lives, alive:true, letters:[], lastWord:"", host:true}];
     enterLobby(); hostBroadcast();
-    loadDict(H.settings.lang);
+    loadDict(H.settings.lang).catch(()=>{});
   };
 
   // droga 1: PeerJS
@@ -483,19 +483,23 @@ const H = {
   prompt:"", turn:null, bombEnd:0, winner:null, recent:[],
   settings:{lang:"pl", diff:"medium", lives:2, fuseMin:10, fuseMax:25, showTimer:false},
 };
-const DICT = {}; // lang -> {set, prompts:{diff:[...]}}
+const DICT = {};
+const DICT_ERR = {};
+const DICT_VER = "3"; // zmień przy przebudowie słowników, żeby przeglądarki nie brały starych z pamięci // lang -> {set, prompts:{diff:[...]}}
 
 function loadDict(lang){
   if (DICT[lang]) return Promise.resolve(DICT[lang]);
   if (DICT[lang+"_p"]) return DICT[lang+"_p"];
+  delete DICT_ERR[lang];
   updateLobbyStatus();
   const p = new Promise((res, rej) => {
     const s = document.createElement("script");
-    s.src = "words/" + lang + ".js";
+    s.src = "words/" + lang + ".js?v=" + DICT_VER;
     s.onload = () => {
       const raw = (window.BP_WORDS||{})[lang];
-      if (!raw) return rej(new Error("brak słownika"));
-      setTimeout(() => {
+      const fail = msg => { DICT_ERR[lang] = msg; delete DICT[lang+"_p"]; rej(new Error(msg)); updateLobbyStatus(msg); };
+      if (!raw || typeof raw.top !== "string") return fail("Nieaktualny słownik w pamięci przeglądarki — odśwież stronę (Ctrl+F5).");
+      setTimeout(() => { try {
         const arr = raw.top.split("\n");
         // liczymy, w ilu popularnych słowach występuje każda 2- i 3-literowa sylaba
         const counts = new Map(), sample = Math.min(PROMPT_SAMPLE, arr.length);
@@ -514,7 +518,7 @@ function loadDict(lang){
         DICT[lang] = {prompts, size:raw.size, nb:raw.buckets, buckets:new Map()};
         delete DICT[lang+"_p"];
         res(DICT[lang]); updateLobbyStatus();
-      }, 20);
+      } catch(e){ console.error(e); fail("Błąd przygotowania słownika: " + e.message); } }, 20);
     };
     s.onerror = () => { delete DICT[lang+"_p"]; rej(new Error("Nie mogę wczytać words/"+lang+".js")); updateLobbyStatus("Nie udało się wczytać słownika ("+lang+")."); };
     document.head.appendChild(s);
@@ -528,7 +532,7 @@ function fnv(w){ let h = 0x811c9dc5; for (let i=0;i<w.length;i++){ h ^= w.charCo
 function bucketOf(lang, n){
   const d = DICT[lang];
   if (!d.buckets.has(n)){
-    const pr = fetch("words/"+lang+"/"+n+".txt").then(r => { if (!r.ok) throw new Error(r.status); return r.text(); })
+    const pr = fetch("words/"+lang+"/"+n+".txt?v="+DICT_VER).then(r => { if (!r.ok) throw new Error(r.status); return r.text(); })
       .then(t => new Set(t.split("\n")))
       .catch(e => { d.buckets.delete(n); throw e; });
     d.buckets.set(n, pr);
@@ -786,7 +790,7 @@ function updateLobbyStatus(extra){
   else if (isHost){
     const ready = !!DICT[H.settings.lang];
     $("btnStart").disabled = n<2 || !ready;
-    t = !ready ? "Wczytuję słownik ("+LANGS[H.settings.lang].name+")…" : n<2 ? "Wyślij koledze kod albo link i poczekaj, aż dołączy." : "Gotowe! Możesz zaczynać.";
+    t = !ready && DICT_ERR[H.settings.lang] ? "⚠ " + DICT_ERR[H.settings.lang] : !ready ? "Wczytuję słownik ("+LANGS[H.settings.lang].name+")…" : n<2 ? "Wyślij koledze kod albo link i poczekaj, aż dołączy." : "Gotowe! Możesz zaczynać.";
     if (ready) t += ` (${DICT[H.settings.lang].size.toLocaleString("pl")} słów)`;
   } else t = "Czekasz, aż host rozpocznie grę…";
   $("lobbyStatus").textContent = t;
